@@ -124,6 +124,8 @@ namespace RadioBridge
         readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
         readonly string site, state = Letters(24), verifier = Letters(32);
         volatile bool over;
+        volatile string pasted; // the address that the browser could not open
+        public string Address; // for the browser
 
         public SignIn(string site) { this.site = site; }
 
@@ -141,7 +143,7 @@ namespace RadioBridge
             listener.Start();
             string challenge;
             using (var sha = SHA256.Create()) challenge = Base64(sha.ComputeHash(Encoding.ASCII.GetBytes(verifier)));
-            return site + "/voice/link?port=" + ((IPEndPoint)listener.LocalEndpoint).Port + "&state=" + state + "&challenge=" + challenge;
+            return Address = site + "/voice/link?port=" + ((IPEndPoint)listener.LocalEndpoint).Port + "&state=" + state + "&challenge=" + challenge;
         }
 
         // Waits for the browser. Call it on a thread of its own. Returns whether there is a key.
@@ -150,6 +152,14 @@ namespace RadioBridge
             var clock = Stopwatch.StartNew();
             while (!over && clock.Elapsed.TotalSeconds < seconds)
             {
+                if (pasted != null)
+                {
+                    int at = pasted.IndexOf("/?");
+                    var brought = at < 0 ? null : Code("GET " + pasted.Substring(at).Trim() + " HTTP/1.1");
+                    pasted = null;
+                    if (brought != null) return Change(brought);
+                    Problem = "That is not the address from the browser. It begins with http://127.0.0.1";
+                }
                 if (!listener.Pending()) { Thread.Sleep(50); continue; }
                 try
                 {
@@ -173,6 +183,9 @@ namespace RadioBridge
             Problem = over ? "" : "Nobody came back from the browser. Try again.";
             return false;
         }
+
+        // If the browser cannot come back here by itself, the player copies its address into the window.
+        public void Paste(string address) { Problem = null; pasted = address; }
 
         // The code in "GET /?code=...&state=... HTTP/1.1", or nil if it is not for us.
         public string Code(string line)

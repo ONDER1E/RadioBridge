@@ -39,7 +39,7 @@ namespace RadioBridge
         public static int Run(string[] words)
         {
             if (words.Length == 5 && words[0] == "talk") return Talk(words[1], words[2], double.Parse(words[3]), int.Parse(words[4]));
-            if (words.Length == 2 && words[0] == "sign") return Sign(words[1]);
+            if (words.Length >= 2 && words[0] == "sign") return Sign(words[1], words.Length > 2);
             if (words.Length == 1 && words[0] == "devices") { Console.WriteLine("out: " + string.Join(" | ", Device.Names(false)) + "\nin: " + string.Join(" | ", Device.Names(true))); return 0; }
             if (words.Length == 3 && words[0] == "loop") return Loop(words[1], words[2]);
             Codec();
@@ -162,6 +162,10 @@ namespace RadioBridge
             for (int i = 0; i < 3; i++) radio.Microphone(Tone(700, i, 0.5), true, 1);
             radio.Microphone(Tone(700, 3, 0.5), false, 1);
             Check("three sounds and an end", sent.Count == 4 && sent[0][0] == 1 && sent[2][2] == 3 && sent[3].Length == 3 && sent[3][0] == 2);
+            string asked = "";
+            radio.Send = (data, text) => { if (text) asked = Encoding.UTF8.GetString(data); };
+            radio.Tune("119.730");
+            Check("a pilot turns the radio: " + asked, asked == "{\"do\":\"tune\",\"freq\":\"119.730\"}");
             // As the server passes it on, to somebody else.
             var other = new Radio();
             other.Mixer.Effect = false;
@@ -205,6 +209,8 @@ namespace RadioBridge
                 Check("the address for the browser: " + address, System.Text.RegularExpressions.Regex.IsMatch(address, @"^https://plan\.example/voice/link\?port=\d{4,5}&state=[\w-]{20,64}&challenge=[\w-]{43}$"));
                 var state = address.Split(new[] { "state=" }, StringSplitOptions.None)[1].Split('&')[0];
                 Check("the code comes back", sign.Code("GET /?code=a.b-c&state=" + state + " HTTP/1.1") == "a.b-c");
+                sign.Paste("http://127.0.0.1:1/somewhere else");
+                Check("a wrong address is said", !sign.Wait(1) && sign.Problem != null);
                 foreach (var bad in new[] { "", "GET", "GET /favicon.ico HTTP/1.1", "GET /?code=a&state=x HTTP/1.1", "GET /?state=" + state + " HTTP/1.1", "POST /?code=a&state=" + state + " HTTP/1.1" }) Check("not for us: " + bad, sign.Code(bad) == null);
             }
         }
@@ -224,12 +230,13 @@ namespace RadioBridge
             Directory.Delete(folder, true);
         }
 
-        // Signs in as the window does, but only says the address, and then the key.
-        static int Sign(string site)
+        // Signs in as the window does, but only says the address, and then the key. paste: the address that comes back is typed in.
+        static int Sign(string site, bool paste)
         {
             using (var sign = new SignIn(site))
             {
                 Console.WriteLine(sign.Begin());
+                if (paste) sign.Paste(Console.ReadLine());
                 Console.WriteLine(sign.Wait(20) ? "signed in as " + sign.Name + " " + sign.Key : "failed " + sign.Problem);
                 return sign.Key == null ? 1 : 0;
             }

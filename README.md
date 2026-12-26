@@ -9,13 +9,13 @@ Roblox itself has no radio. RadioBridge runs beside the game, or beside the cont
 ## Use it
 
 1. Download the zip from [Releases](https://github.com/ONDER1E/RadioBridge/releases), unpack it and start `RadioBridge.exe`. It is not signed, so Windows may warn about an unknown program: "More info", then "Run anyway". Or [build it yourself](#build-it-yourself).
-2. Press **Sign in**. Your browser opens the simulator's website, where you sign in with Roblox. You have to be a member of its Discord server.
+2. Press **Sign in**. Your browser opens the simulator's website, where you sign in with Roblox. You have to be a member of its Discord server. If the browser says that it cannot connect in the end, copy its address into the box in RadioBridge.
 3. Choose your **talk key**: a key, a mouse button or a stick button. It works while the game is in front.
 4. Fly or control. The window says who you are and what your radio has.
 
 | | How it works |
 |---|---|
-| Pilots | You are on the frequency of your aircraft's radio. In the game, type `radio 118.505` |
+| Pilots | You are on the frequency of your aircraft's radio. Change it in either place: tick another frequency here, or type `freq 118.505` in the game. The other one follows |
 | Controllers | You are on the frequency of your position. Tick others to hear them, or to talk on several of your airport at once |
 | How far | It goes by height, as in reality. An aircraft on the ground is heard for a few miles, two high ones for hundreds. Far away it gets noisy |
 | Two at once | Nobody understands either of them |
@@ -24,10 +24,11 @@ Roblox itself has no radio. RadioBridge runs beside the game, or beside the cont
 ## Good to know
 
 - **Nothing is sent unless you hold the talk key**, and nothing is recorded. While you are signed in, Windows shows that the microphone is in use, because opening it only when you press the key would cut off your first word.
+- Without a microphone you still hear everybody.
 - After 60 seconds without a pause it thinks that your key is stuck, and stops sending.
 - It takes about a quarter of a second from your mouth to somebody's ear.
 - It keeps one small file: `%APPDATA%\RadioBridge\settings.txt`. The key of your sign-in in there is locked with your Windows account.
-- **Tested so far** with pretend players and a virtual sound cable on one PC. Please open an issue and say how it went with your microphone.
+- **Tested so far** between two PCs, one with a microphone and one only listening. Please open an issue and say how it went with yours.
 
 ## Build it yourself
 

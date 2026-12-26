@@ -84,8 +84,7 @@ namespace RadioBridge
             FormClosing += delegate { timer.Stop(); Quiet(); if (line != null) line.Dispose(); if (signing != null) signing.Dispose(); };
             Fill_(microphones, true, settings["microphone"]);
             Fill_(speakers, false, settings["speakers"]);
-            if (look) Pretend();
-            else if (settings.Secret != "") Connect();
+            if (!look && settings.Secret != "") Connect();
         }
 
         void Build()
@@ -163,9 +162,11 @@ namespace RadioBridge
             add.Click += delegate
             {
                 int khz = Radio.Khz(more.Text.Trim().Replace(',', '.'));
-                if (khz < 118000 || khz >= 137000) { more.Text = ""; return; }
-                chosen[Radio.Mhz(khz)] = "h";
+                if (signing != null) { signing.Paste(more.Text); more.Text = ""; return; }
                 more.Text = "";
+                if (khz < 118000 || khz >= 137000) return;
+                if (!radio.You.IsController) { radio.Tune(Radio.Mhz(khz)); return; }
+                chosen[Radio.Mhz(khz)] = "h";
                 Choose();
             };
             grid.CellContentClick += (sender, e) => { if (e.RowIndex >= 0 && (e.ColumnIndex == 2 || e.ColumnIndex == 3)) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
@@ -182,6 +183,13 @@ namespace RadioBridge
                     return;
                 }
                 bool hear = (bool)row.Cells[2].Value, talk = (bool)row.Cells[3].Value;
+                if (!radio.You.IsController)
+                {
+                    // An aircraft's radio has one frequency: ticking another one changes to it.
+                    if (hear || talk) radio.Tune(frequency);
+                    shown = "";
+                    return;
+                }
                 chosen[frequency] = talk ? "ht" : hear ? "h" : "";
                 Choose();
             };
@@ -214,7 +222,7 @@ namespace RadioBridge
 
         void Sign()
         {
-            if (signing != null) { signing.Dispose(); signing = null; return; }
+            if (signing != null) { Process.Start(signing.Address); return; } // the browser page was closed, or never came
             if (line != null && radio.End != "") { Connect(); return; }
             if (settings.Secret != "" && (line == null || !line.KeyIsOld))
             {
@@ -230,7 +238,7 @@ namespace RadioBridge
             Process.Start(now.Begin());
             new Thread(() =>
             {
-                bool fine = now.Wait(300);
+                bool fine = now.Wait(1800); // signing in to Roblox and Discord takes a while the first time
                 if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)delegate
                 {
                     if (signing != now) return;
@@ -282,9 +290,17 @@ namespace RadioBridge
         void Sounds()
         {
             Quiet();
-            triedAt = Environment.TickCount;
             if (look || (line == null && !echoing)) return;
-            microphone = new Device(true, microphones.SelectedIndex > 0 ? microphones.Text : "", frame =>
+            Hear_();
+            Speak_();
+        }
+
+        // Without a microphone one still hears everybody.
+        void Speak_()
+        {
+            triedAt = Environment.TickCount;
+            if (microphone != null) microphone.Dispose();
+            microphone = Device.Count(true) == 0 ? null : new Device(true, microphones.SelectedIndex > 0 ? microphones.Text : "", frame =>
             {
                 radio.Microphone(frame, TalkKey.Held(talkKey) && before == null, gain);
                 if (!echoing || echo.Count > 8) return;
@@ -292,7 +308,13 @@ namespace RadioBridge
                 if (radio.Mixer.Effect) own.Apply(copy, 1, 1);
                 echo.Enqueue(copy);
             });
-            headphones = new Device(false, speakers.SelectedIndex > 0 ? speakers.Text : "", frame =>
+        }
+
+        void Hear_()
+        {
+            triedAt = Environment.TickCount;
+            if (headphones != null) headphones.Dispose();
+            headphones = Device.Count(false) == 0 ? null : new Device(false, speakers.SelectedIndex > 0 ? speakers.Text : "", frame =>
             {
                 radio.Mixer.Fill(frame);
                 float[] back;
@@ -346,18 +368,24 @@ namespace RadioBridge
                     key.Text = TalkKey.Words(talkKey);
                 }
             }
-            bool broken = (microphone != null && (microphone.Gone || !microphone.Works)) || (headphones != null && (headphones.Gone || !headphones.Works));
-            if (broken && unchecked(Environment.TickCount - triedAt) > 3000) Sounds();
+            // One that was plugged in or out is tried again, without stopping the other.
+            bool wanted = !look && (line != null || echoing), mute_ = wanted && !Good(microphone), deaf = wanted && !Good(headphones);
+            if ((mute_ || deaf) && unchecked(Environment.TickCount - triedAt) > 3000)
+            {
+                if (deaf && (headphones != null || Device.Count(false) > 0)) Hear_();
+                if (mute_ && (microphone != null || Device.Count(true) > 0)) Speak_();
+                triedAt = Environment.TickCount;
+            }
 
             var you = radio.You;
             bool ended = line != null && (line.KeyIsOld || radio.End != "");
             Set(who, you.Kind == "none" ? (line == null && !look ? "RadioBridge" : ended ? "Not on the radio" : settings["name"]) : you.Name);
-            Set(state, line == null && !look ? (signing != null ? "Go on in your browser..." : "Talk to controllers and pilots as on a real radio.\nSign in first.")
+            Set(state, line == null && !look ? (signing != null ? signing.Problem ?? "Go on in your browser. If it says that it cannot connect, copy its address\ninto the box below." : "Talk to controllers and pilots as on a real radio.\nSign in first.")
                 : ended ? line.State
                 : line != null && !line.Connected ? line.State
                 : you.Kind == "none" ? "You are neither flying nor controlling. In the game, go to the mode sim and play."
-                : you.IsController ? you.Says + ", " + string.Join("  ", you.Tx) : "Your radio has " + string.Join("  ", you.Rx) + ". To change it, type in the game: radio 118.505");
-            Set(sign, signing != null ? "Stop waiting for the browser" : line == null && !look ? "Sign in" : line != null && line.KeyIsOld ? "Sign in again" : radio.End != "" ? "Connect again" : "Sign out " + settings["name"]);
+                : you.IsController ? you.Says + ", " + string.Join("  ", you.Tx) : "Your aircraft's radio has " + string.Join("  ", you.Rx) + ".\nTick another frequency to change it, or type in the game: freq 118.505");
+            Set(sign, signing != null ? "Open the page again" : line == null && !look ? "Sign in" : line != null && line.KeyIsOld ? "Sign in again" : radio.End != "" ? "Connect again" : "Sign out " + settings["name"]);
 
             var now = radio.Mixer.Heard;
             foreach (var one in now)
@@ -373,11 +401,15 @@ namespace RadioBridge
             bool can = you.Tx.Length > 0 && !ended;
             air.BackColor = radio.Talking ? Air : now.Count > 0 ? Hear : Card;
             Set(air, radio.Stuck ? "Your talk key is stuck. Nobody hears you" : radio.Talking ? "ON AIR  " + string.Join("  ", you.Tx) : now.Count > 0 ? string.Join("     ", names)
-                : broken ? (microphone != null && !microphone.Works ? "The microphone cannot be opened" : "The sound device is gone") : can ? "Hold " + TalkKey.Words(talkKey) + " to talk" : "");
+                : deaf ? "There are no headphones, or they cannot be opened" : mute_ && can ? "Only listening: no microphone" : can ? "Hold " + TalkKey.Words(talkKey) + " to talk" : "");
+            more.Visible = add.Visible = signing != null || you.Kind != "none";
+            more.Width = signing != null ? 260 : 90;
+            Set(add, signing != null ? "Use this address" : you.IsController ? "Add frequency" : "Set radio");
             level.Value = Math.Max(0, Math.Min(100, (int)(radio.Level * 100)));
             Frequencies(you);
         }
 
+        static bool Good(Device one) { return one != null && one.Works && !one.Gone; }
         static void Set(Control one, string words) { if (one.Text != words) one.Text = words; }
 
         void Frequencies(You you)
@@ -386,7 +418,9 @@ namespace RadioBridge
             var near = radio.Near;
             var lines = new List<string[]>();
             foreach (var one in near) if (!lines.Exists(l => l[0] == one.Frequency)) lines.Add(new[] { one.Frequency, one.Name });
-            foreach (var one in you.Rx) if (!lines.Exists(l => l[0] == one)) lines.Add(new[] { one, one == "122.800" ? "Everybody" : "" });
+            foreach (var one in you.Rx) if (!lines.Exists(l => l[0] == one)) lines.Add(new[] { one, "" });
+            if (you.Kind == "pilot" && !lines.Exists(l => l[0] == "122.800")) lines.Add(new[] { "122.800", "" });
+            foreach (var one in lines) if (one[0] == "122.800" && one[1] == "") one[1] = "Everybody";
             var now = you.Kind + "|" + string.Join(",", you.Rx) + "|" + string.Join(",", you.Tx) + "|" + string.Join(",", lines.ConvertAll(l => l[0] + l[1]));
             if (now == shown) return;
             shown = now;
@@ -399,21 +433,19 @@ namespace RadioBridge
                 object volume;
                 var l = lines[i];
                 grid.Rows.Add(l[0], l[1], Array.IndexOf(you.Rx, l[0]) >= 0, Array.IndexOf(you.Tx, l[0]) >= 0, volumes.TryGetValue(l[0], out volume) ? volume : "100");
-                // A pilot changes the radio in the aircraft, and a controller always has the own frequency.
-                grid.Rows[i].Cells[2].ReadOnly = grid.Rows[i].Cells[3].ReadOnly = !you.IsController;
                 if (Array.IndexOf(you.Rx, l[0]) < 0) grid.Rows[i].DefaultCellStyle.ForeColor = grid.Rows[i].DefaultCellStyle.SelectionForeColor = Soft;
             }
             grid.ClearSelection();
-            more.Visible = add.Visible = you.IsController;
             filling = false;
         }
 
-        // Draws the window with a pretend controller into a picture, away from the screen.
-        public static void Picture(string file)
+        // Draws the window with a pretend controller or pilot into a picture, away from the screen.
+        public static void Picture(string file, bool pilot)
         {
             using (var window = new Window(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false })
             using (var picture = new Bitmap(window.Width, window.Height))
             {
+                window.Pretend(pilot);
                 window.Show();
                 for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(20); }
                 window.DrawToBitmap(picture, new Rectangle(Point.Empty, window.Size));
@@ -422,10 +454,11 @@ namespace RadioBridge
         }
 
         // What that picture shows.
-        void Pretend()
+        void Pretend(bool pilot)
         {
             settings["name"] = "Player";
-            radio.HearText("{\"you\":{\"kind\":\"controller\",\"name\":\"EGLL_TWR\",\"says\":\"Heathrow Tower\",\"rx\":[\"118.505\",\"121.905\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.980\",\"EGLL_DEL\"],[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"],[\"119.730\",\"EGLL_APP\"]]}");
+            if (pilot) radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW9N\",\"rx\":[\"118.505\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"]]}");
+            else radio.HearText("{\"you\":{\"kind\":\"controller\",\"name\":\"EGLL_TWR\",\"says\":\"Heathrow Tower\",\"rx\":[\"118.505\",\"121.905\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.980\",\"EGLL_DEL\"],[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"],[\"119.730\",\"EGLL_APP\"]]}");
             var coder = new Coder();
             foreach (var name in new[] { "EZY41TK", "DLH9CK", "BAW123" })
             {

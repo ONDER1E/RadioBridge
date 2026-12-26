@@ -58,10 +58,12 @@ namespace RadioBridge
         public readonly bool Works;
         public volatile bool Gone; // unplugged, for example
 
+        public static uint Count(bool input) { return input ? Wave.waveInGetNumDevs() : Wave.waveOutGetNumDevs(); }
+
         public static List<string> Names(bool input)
         {
             var found = new List<string>();
-            uint count = input ? Wave.waveInGetNumDevs() : Wave.waveOutGetNumDevs();
+            uint count = Count(input);
             for (uint i = 0; i < count; i++)
             {
                 Wave.InCaps a;

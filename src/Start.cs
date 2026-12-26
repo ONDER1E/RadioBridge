@@ -45,13 +45,13 @@ namespace RadioBridge
 #if TEST
             return Test.Run(words);
 #else
+            if (words.Length >= 2 && words[0] == "-look") { System.Windows.Forms.Application.EnableVisualStyles(); Window.Picture(words[1], words.Length > 2); return 0; }
             bool first;
             using (new Mutex(true, "RadioBridge", out first))
             {
                 if (!first) return 0; // it is open already
                 System.Windows.Forms.Application.EnableVisualStyles();
-                if (words.Length == 2 && words[0] == "-look") Window.Picture(words[1]);
-                else System.Windows.Forms.Application.Run(new Window(false));
+                System.Windows.Forms.Application.Run(new Window(false));
             }
             return 0;
 #endif

@@ -172,6 +172,9 @@ namespace RadioBridge
             Send(Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string, object> { { "do", "freqs" }, { "rx", new List<string>(rx) }, { "tx", new List<string>(tx) } })), true);
         }
 
+        // A pilot turns the radio: the aircraft gets the frequency too.
+        public void Tune(string frequency) { Send(Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string, object> { { "do", "tune" }, { "freq", frequency } })), true); }
+
         public void Here() { Send(Encoding.UTF8.GetBytes("{\"do\":\"here\"}"), true); }
     }
 }
