@@ -1,0 +1,173 @@
+// The radio itself: what the server says, what goes out while the talk key is held, and what is heard. No window and no devices here.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace RadioBridge
+{
+    // A frequency that can be chosen, and whose it is.
+    public sealed class Near { public string Frequency = "", Name = ""; }
+
+    // What the server last said about this player.
+    public sealed class You
+    {
+        public string Kind = "none", Name = "", Says = "";
+        public string[] Rx = new string[0], Tx = new string[0];
+        public bool IsController { get { return Kind == "controller"; } }
+    }
+
+    public sealed class Radio
+    {
+        public readonly Mixer Mixer = new Mixer();
+        public Action<byte[], bool> Send = delegate { }; // data, and whether it is text
+        public event Action Changed = delegate { };
+        readonly Coder coder = new Coder();
+        readonly JavaScriptSerializer json = new JavaScriptSerializer();
+        volatile You you = new You();
+        volatile List<Near> near = new List<Near>();
+        volatile string end = "";
+        volatile bool stuck, talking;
+        ushort number;
+        double level;
+
+        public Radio()
+        {
+            // Windows makes ready what it has not used before, which takes most of a second. Now, and not during somebody's first words.
+            var ready = new Speaker();
+            for (int i = 0; i < 6; i++) ready.Put(coder.Encode(new float[Format.Frame]));
+            var frame = new float[Format.Frame];
+            while (ready.Next(frame, true)) { }
+        }
+
+        public You You { get { return you; } }
+        public List<Near> Near { get { return near; } }
+        // Why the server has ended it: "", "members", "blocked", "elsewhere", with the words for the player.
+        public string End { get { return end; } }
+        public string EndWords = "";
+        public bool Stuck { get { return stuck; } }
+        public bool Talking { get { return talking; } }
+        public double Level { get { return level; } } // of the microphone, from 0 to 1
+
+        public static int Khz(string frequency)
+        {
+            double mhz;
+            return double.TryParse(frequency, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out mhz) ? (int)Math.Round(mhz * 1000) : 0;
+        }
+        public static string Mhz(int khz) { return (khz / 1000).ToString(CultureInfo.InvariantCulture) + "." + (khz % 1000).ToString("000", CultureInfo.InvariantCulture); }
+
+        static string Text(Dictionary<string, object> from, string key) { object found; return from.TryGetValue(key, out found) && found != null ? Convert.ToString(found, CultureInfo.InvariantCulture) : ""; }
+        static string[] List(Dictionary<string, object> from, string key)
+        {
+            object found;
+            var list = new List<string>();
+            var all = from.TryGetValue(key, out found) ? found as System.Collections.IEnumerable : null;
+            if (all != null && !(found is string)) foreach (var one in all) list.Add(Convert.ToString(one, CultureInfo.InvariantCulture));
+            return list.ToArray();
+        }
+
+        // A new connection: nothing from the last one counts any more.
+        public void Begin()
+        {
+            end = EndWords = "";
+            stuck = false;
+            you = new You();
+            near = new List<Near>();
+            Mixer.Forget();
+            Changed();
+        }
+
+        public void HearText(string text)
+        {
+            Dictionary<string, object> said;
+            try { said = json.DeserializeObject(text) as Dictionary<string, object>; }
+            catch (ArgumentException) { return; }
+            if (said == null) return;
+            object inside;
+            if (said.TryGetValue("you", out inside) && inside is Dictionary<string, object>)
+            {
+                var about = (Dictionary<string, object>)inside;
+                you = new You { Kind = Text(about, "kind"), Name = Text(about, "name"), Says = Text(about, "says"), Rx = List(about, "rx"), Tx = List(about, "tx") };
+                var found = new List<Near>();
+                object list;
+                if (said.TryGetValue("near", out list) && list is object[])
+                    foreach (var one in (object[])list)
+                    {
+                        var pair = one as object[];
+                        if (pair != null && pair.Length == 2) found.Add(new Near { Frequency = Convert.ToString(pair[0], CultureInfo.InvariantCulture), Name = Convert.ToString(pair[1], CultureInfo.InvariantCulture) });
+                    }
+                near = found;
+            }
+            else if (said.ContainsKey("who"))
+            {
+                int who;
+                if (int.TryParse(Text(said, "who"), out who)) Mixer.Meet(who, Text(said, "name"), Text(said, "tag"));
+            }
+            else if (said.ContainsKey("stuck")) stuck = true;
+            else if (said.ContainsKey("end"))
+            {
+                string why = Text(said, "end");
+                double until;
+                EndWords = why == "members" ? "Voice is for members of our Discord server. Link your Discord account on the website, then start this again."
+                    : why == "elsewhere" ? "You have started RadioBridge somewhere else. Only the newest one counts."
+                    : why == "blocked" ? "Our staff have stopped you from talking" + (double.TryParse(Text(said, "until"), NumberStyles.Float, CultureInfo.InvariantCulture, out until) && until > 0 ? " until " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(until).ToLocalTime().ToString("g") : "") + ". Why: " + Text(said, "reason")
+                    : "The server has ended the connection.";
+                end = why;
+            }
+            Changed();
+        }
+
+        // Kind, who (2 bytes), frequency (3), how good (1), number (2), sound.
+        public void HearSound(byte[] data)
+        {
+            if (data.Length < 9 || (data[0] != 1 && data[0] != 2)) return;
+            byte[] sound = null;
+            if (data[0] == 1)
+            {
+                sound = new byte[data.Length - 9];
+                Buffer.BlockCopy(data, 9, sound, 0, sound.Length);
+            }
+            Mixer.Put(data[1] << 8 | data[2], data[3] << 16 | data[4] << 8 | data[5], data[6], sound);
+        }
+
+        // 20 ms from the microphone. held: whether the talk key is down. gain: of the microphone. It is only sent while the key is held.
+        public void Microphone(float[] frame, bool held, double gain)
+        {
+            double most = 0;
+            for (int i = 0; i < frame.Length; i++)
+            {
+                double x = frame[i] * gain;
+                frame[i] = (float)Math.Max(-1, Math.Min(1, x));
+                most = Math.Max(most, Math.Abs(frame[i]));
+            }
+            level = Math.Max(most, level * 0.85);
+            var now = you;
+            bool on = held && now.Tx.Length > 0 && end == "";
+            if (on != talking)
+            {
+                talking = on;
+                Mixer.SetDeaf(on ? Array.ConvertAll(now.Tx, Khz) : new int[0]);
+                if (!on) { stuck = false; Send(new byte[] { 2, (byte)(number >> 8), (byte)number }, false); }
+                Changed();
+            }
+            if (!on) return;
+            number++;
+            var sound = coder.Encode(frame);
+            var data = new byte[sound.Length + 3];
+            data[0] = 1;
+            data[1] = (byte)(number >> 8);
+            data[2] = (byte)number;
+            Buffer.BlockCopy(sound, 0, data, 3, sound.Length);
+            Send(data, false);
+        }
+
+        // Which frequencies a controller hears and talks on, besides that of the position.
+        public void Choose(IEnumerable<string> rx, IEnumerable<string> tx)
+        {
+            Send(Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string, object> { { "do", "freqs" }, { "rx", new List<string>(rx) }, { "tx", new List<string>(tx) } })), true);
+        }
+
+        public void Here() { Send(Encoding.UTF8.GetBytes("{\"do\":\"here\"}"), true); }
+    }
+}
