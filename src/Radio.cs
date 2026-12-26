@@ -35,10 +35,14 @@ namespace RadioBridge
         public Radio()
         {
             // Windows makes ready what it has not used before, which takes most of a second. Now, and not during somebody's first words.
-            var ready = new Speaker();
-            for (int i = 0; i < 6; i++) ready.Put(coder.Encode(new float[Format.Frame]));
-            var frame = new float[Format.Frame];
-            while (ready.Next(frame, true)) { }
+            new System.Threading.Thread(() =>
+            {
+                var ready = new Speaker();
+                var first = new Coder();
+                for (int i = 0; i < 6; i++) ready.Put(first.Encode(new float[Format.Frame]));
+                var frame = new float[Format.Frame];
+                while (ready.Next(frame, true)) { }
+            }) { IsBackground = true }.Start();
         }
 
         public You You { get { return you; } }
