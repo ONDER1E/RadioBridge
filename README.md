@@ -17,14 +17,16 @@ Roblox itself has no radio. RadioBridge runs beside the game, or beside the cont
 |---|---|
 | Pilots | You are on the frequency of your aircraft's radio. Change it in either place: tick another frequency here, or type `freq 118.505` in the game. The other one follows |
 | Controllers | You are on the frequency of your position. Tick others to hear them, or to talk on several of your airport at once |
+| ATIS | A controller can broadcast the ATIS of their airport: tick it in the window. RadioBridge reads the server's text out with a voice of Windows, sends it round and round on the airport's ATIS frequency, and takes the new text whenever it changes. It is off until you tick it, and only one controller at a time does it for an airport |
 | How far | It goes by height, as in reality. An aircraft on the ground is heard for a few miles, two high ones for hundreds. Far away it gets noisy |
 | Two at once | Nobody understands either of them |
 | Somebody disturbs | Choose them under "Heard lately" and press Mute. It stays so. Tell a moderator too |
 
 ## Good to know
 
-- **Nothing is sent unless you hold the talk key**, and nothing is recorded. While you are signed in, Windows shows that the microphone is in use, because opening it only when you press the key would cut off your first word.
+- **Your voice is not sent unless you hold the talk key**, and nothing is recorded. While you are signed in, Windows shows that the microphone is in use, because opening it only when you press the key would cut off your first word.
 - Without a microphone you still hear everybody.
+- The ATIS needs an English voice in Windows, which most have. While nobody listens to it, nothing is sent.
 - After 60 seconds without a pause it thinks that your key is stuck, and stops sending.
 - It takes about a quarter of a second from your mouth to somebody's ear.
 - It keeps one small file: `%APPDATA%\RadioBridge\settings.txt`. The key of your sign-in in there is locked with your Windows account.
@@ -45,6 +47,7 @@ Your copy asks for the address of the website when you sign in. `-Site https://t
 |---|---|
 | `src/Sound.cs` | The codec, the radio sound, waiting for late sound, mixing |
 | `src/Radio.cs` | What the server says, what is sent and what is heard |
+| `src/Speech.cs` | Reading the ATIS out and broadcasting it |
 | `src/Line.cs` | The connection, and signing in with the browser |
 | `src/Devices.cs` | Microphone, headphones, talk key, settings |
 | `src/Window.cs` | The window |

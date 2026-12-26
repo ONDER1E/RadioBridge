@@ -27,13 +27,20 @@ namespace RadioBridge
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
         volatile You you = new You();
         volatile List<Near> near = new List<Near>();
+        volatile List<Atis> atis = new List<Atis>();
+        readonly HashSet<string> wanted = new HashSet<string>(); // airports whose ATIS the player has switched on
+        string post = ""; // the position they did it at
+        public readonly Announcer Announcer;
         volatile string end = "";
         volatile bool stuck, talking;
         ushort number;
         double level;
 
-        public Radio()
+        public Radio() : this(Voice.Read) { }
+        // read: makes sound of words.
+        public Radio(Func<string, float[]> read)
         {
+            Announcer = new Announcer(data => Send(data, false), read);
             // Windows makes ready what it has not used before, which takes most of a second. Now, and not during somebody's first words.
             new System.Threading.Thread(() =>
             {
@@ -47,6 +54,7 @@ namespace RadioBridge
 
         public You You { get { return you; } }
         public List<Near> Near { get { return near; } }
+        public List<Atis> Atis { get { return atis; } } // those that this controller may broadcast
         // Why the server has ended it: "", "members", "blocked", "elsewhere", with the words for the player.
         public string End { get { return end; } }
         public string EndWords = "";
@@ -78,6 +86,8 @@ namespace RadioBridge
             stuck = false;
             you = new You();
             near = new List<Near>();
+            atis = new List<Atis>();
+            Announcer.Set(atis);
             Mixer.Forget();
             Changed();
         }
@@ -102,6 +112,12 @@ namespace RadioBridge
                         if (pair != null && pair.Length == 2) found.Add(new Near { Frequency = Convert.ToString(pair[0], CultureInfo.InvariantCulture), Name = Convert.ToString(pair[1], CultureInfo.InvariantCulture) });
                     }
                 near = found;
+                HearAtis(said);
+            }
+            else if (said.ContainsKey("say"))
+            {
+                int number_;
+                if (int.TryParse(Text(said, "say"), out number_)) Announcer.Say(number_, Text(said, "words"));
             }
             else if (said.ContainsKey("who"))
             {
@@ -120,6 +136,52 @@ namespace RadioBridge
                 end = why;
             }
             Changed();
+        }
+
+        static bool Yes(Dictionary<string, object> from, string key) { object found; return from.TryGetValue(key, out found) && found is bool && (bool)found; }
+
+        void HearAtis(Dictionary<string, object> said)
+        {
+            var found = new List<Atis>();
+            object list;
+            if (said.TryGetValue("atis", out list) && list is object[])
+                foreach (var one in (object[])list)
+                {
+                    var about = one as Dictionary<string, object>;
+                    int who = 0;
+                    if (about == null || Text(about, "id") == "") continue;
+                    int.TryParse(Text(about, "who"), out who);
+                    found.Add(new Atis { Airport = Text(about, "id"), Frequencies = List(about, "freqs"), On = Yes(about, "on"), Heard = Yes(about, "heard"), Number = who, Letter = Text(about, "letter"), By = Text(about, "by"), Duty = Text(about, "duty") });
+                }
+            atis = found;
+            Announcer.Set(found);
+            bool again = false;
+            lock (wanted)
+            {
+                // At another position, or none, it has to be switched on anew. After a lost connection it goes on by itself.
+                if (you.Name != post) { wanted.Clear(); post = you.Name; }
+                foreach (var one in found)
+                {
+                    if (one.On || !wanted.Contains(one.Airport)) continue;
+                    if (one.By != "") wanted.Remove(one.Airport); // somebody who comes first has taken it over
+                    else again = true;
+                }
+                wanted.RemoveWhere(id => !found.Exists(one => one.Airport == id));
+            }
+            if (again) TellAtis();
+        }
+
+        // Switches the ATIS of an airport on or off.
+        public void Broadcast(string airport, bool on)
+        {
+            lock (wanted) { if (on) wanted.Add(airport); else wanted.Remove(airport); }
+            TellAtis();
+        }
+        void TellAtis()
+        {
+            List<string> on;
+            lock (wanted) on = new List<string>(wanted);
+            Send(Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string, object> { { "do", "atis" }, { "on", on } })), true);
         }
 
         // Kind, who (2 bytes), frequency (3), how good (1), number (2), sound.

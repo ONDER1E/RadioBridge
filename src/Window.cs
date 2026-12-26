@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("RadioBridge")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace RadioBridge
 {
@@ -18,7 +18,7 @@ namespace RadioBridge
     {
         static readonly Color Back = Color.FromArgb(24, 27, 32), Card = Color.FromArgb(36, 41, 48), Words = Color.FromArgb(232, 236, 240), Soft = Color.FromArgb(150, 160, 172);
         static readonly Color Air = Color.FromArgb(178, 46, 42), Hear = Color.FromArgb(33, 118, 74), Blue = Color.FromArgb(47, 125, 225);
-        const int MostHeard = 30;
+        const int MostHeard = 30, Tall = 722;
 
         readonly bool look; // only shows itself, for pictures: no devices and no server
         readonly Settings settings;
@@ -40,6 +40,8 @@ namespace RadioBridge
         readonly DataGridView grid = new DataGridView { Height = 150, Dock = DockStyle.Top };
         readonly TextBox more = new TextBox { Width = 90 };
         readonly Button add = Press("Add frequency");
+        readonly Label atisTitle = new Label { Text = "ATIS. Tick it to broadcast it from this computer", ForeColor = Soft, Height = 24, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft };
+        readonly CheckedListBox atis = new CheckedListBox { Height = 62, Dock = DockStyle.Top, BorderStyle = BorderStyle.None, IntegralHeight = false, CheckOnClick = true, BackColor = Back, ForeColor = Words };
         readonly ListBox heard = new ListBox { Height = 74, Dock = DockStyle.Top, BorderStyle = BorderStyle.None, IntegralHeight = false };
         readonly Button mute = Press("Mute");
         readonly Button key = Press("");
@@ -65,7 +67,7 @@ namespace RadioBridge
             Font = new Font("Segoe UI", 9.5f);
             BackColor = Back;
             ForeColor = Words;
-            ClientSize = new Size(470, 722);
+            ClientSize = new Size(470, Tall);
             Padding = new Padding(16, 12, 16, 12);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -81,7 +83,7 @@ namespace RadioBridge
             Listen();
             var timer = new System.Windows.Forms.Timer { Interval = 80, Enabled = true };
             timer.Tick += delegate { Step(); };
-            FormClosing += delegate { timer.Stop(); Quiet(); if (line != null) line.Dispose(); if (signing != null) signing.Dispose(); };
+            FormClosing += delegate { timer.Stop(); radio.Announcer.Dispose(); Quiet(); if (line != null) line.Dispose(); if (signing != null) signing.Dispose(); };
             Fill_(microphones, true, settings["microphone"]);
             Fill_(speakers, false, settings["speakers"]);
             if (!look && settings.Secret != "") Connect();
@@ -134,7 +136,7 @@ namespace RadioBridge
             sign.BackColor = Blue;
             var title = new Label { Text = "Heard lately. Choose somebody to mute them", ForeColor = Soft, Height = 24, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft };
             // What is docked last is on top.
-            foreach (var one in new Control[] { sign, ticks, table, muting, heard, title, adding, grid, air, state, who }) Controls.Add(one);
+            foreach (var one in new Control[] { sign, ticks, table, muting, heard, title, atis, atisTitle, adding, grid, air, state, who }) Controls.Add(one);
         }
 
         void Listen()
@@ -168,6 +170,12 @@ namespace RadioBridge
                 if (!radio.You.IsController) { radio.Tune(Radio.Mhz(khz)); return; }
                 chosen[Radio.Mhz(khz)] = "h";
                 Choose();
+            };
+            atis.ItemCheck += (sender, e) =>
+            {
+                if (filling || e.Index >= airports.Count) return;
+                radio.Broadcast(airports[e.Index], e.NewValue == CheckState.Checked);
+                if (radio.Announcer.Problem != "") MessageBox.Show(this, radio.Announcer.Problem, "RadioBridge");
             };
             grid.CellContentClick += (sender, e) => { if (e.RowIndex >= 0 && (e.ColumnIndex == 2 || e.ColumnIndex == 3)) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
             grid.CellValueChanged += (sender, e) =>
@@ -407,10 +415,47 @@ namespace RadioBridge
             Set(add, signing != null ? "Use this address" : you.IsController ? "Add frequency" : "Set radio");
             level.Value = Math.Max(0, Math.Min(100, (int)(radio.Level * 100)));
             Frequencies(you);
+            Reports(you);
         }
 
         static bool Good(Device one) { return one != null && one.Works && !one.Gone; }
         static void Set(Control one, string words) { if (one.Text != words) one.Text = words; }
+
+        readonly List<string> airports = new List<string>(); // as they are in the list
+        void Reports(You you)
+        {
+            var all = you.IsController ? radio.Atis : new List<Atis>();
+            bool show = all.Count > 0;
+            int rows = Math.Min(all.Count, 4);
+            if (atisRows != rows)
+            {
+                // It takes most of its room from its neighbours, so that the window still fits a small screen.
+                atisRows = rows;
+                atis.Visible = atisTitle.Visible = show;
+                atis.Height = rows * 20 + 4;
+                grid.Height = show ? 132 : 150;
+                heard.Height = show ? 56 : 74;
+                ClientSize = new Size(ClientSize.Width, Tall + (show ? atis.Height + atisTitle.Height - 36 : 0));
+            }
+            Set(atisTitle, radio.Announcer.Problem != "" ? radio.Announcer.Problem : "ATIS. Tick it to broadcast it from this computer");
+            filling = true;
+            bool same = airports.Count == all.Count;
+            for (int i = 0; same && i < all.Count; i++) same = airports[i] == all[i].Airport;
+            if (!same)
+            {
+                airports.Clear();
+                atis.Items.Clear();
+                foreach (var one in all) { airports.Add(one.Airport); atis.Items.Add(""); }
+            }
+            for (int i = 0; i < all.Count; i++)
+            {
+                var words = all[i].Airport + "   " + string.Join("  ", all[i].Frequencies) + "   " + all[i].Status;
+                if ((string)atis.Items[i] != words) atis.Items[i] = words;
+                if (atis.GetItemChecked(i) != all[i].On) atis.SetItemChecked(i, all[i].On);
+            }
+            filling = false;
+        }
+        int atisRows = -1;
 
         void Frequencies(You you)
         {
@@ -443,13 +488,15 @@ namespace RadioBridge
         public static void Picture(string file, bool pilot)
         {
             using (var window = new Window(true) { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false })
-            using (var picture = new Bitmap(window.Width, window.Height))
             {
                 window.Pretend(pilot);
                 window.Show();
                 for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(20); }
-                window.DrawToBitmap(picture, new Rectangle(Point.Empty, window.Size));
-                picture.Save(file);
+                using (var picture = new Bitmap(window.Width, window.Height))
+                {
+                    window.DrawToBitmap(picture, new Rectangle(Point.Empty, window.Size));
+                    picture.Save(file);
+                }
             }
         }
 
@@ -458,7 +505,7 @@ namespace RadioBridge
         {
             settings["name"] = "Player";
             if (pilot) radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW9N\",\"rx\":[\"118.505\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"]]}");
-            else radio.HearText("{\"you\":{\"kind\":\"controller\",\"name\":\"EGLL_TWR\",\"says\":\"Heathrow Tower\",\"rx\":[\"118.505\",\"121.905\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.980\",\"EGLL_DEL\"],[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"],[\"119.730\",\"EGLL_APP\"]]}");
+            else radio.HearText("{\"you\":{\"kind\":\"controller\",\"name\":\"EGLL_TWR\",\"says\":\"Heathrow Tower\",\"rx\":[\"118.505\",\"121.905\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.980\",\"EGLL_DEL\"],[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"],[\"119.730\",\"EGLL_APP\"]],\"atis\":[{\"id\":\"EGLL\",\"freqs\":[\"128.080\",\"121.935\"],\"on\":true,\"who\":9,\"letter\":\"S\",\"heard\":true}]}");
             var coder = new Coder();
             foreach (var name in new[] { "EZY41TK", "DLH9CK", "BAW123" })
             {

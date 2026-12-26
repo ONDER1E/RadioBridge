@@ -41,12 +41,15 @@ namespace RadioBridge
             if (words.Length == 5 && words[0] == "talk") return Talk(words[1], words[2], double.Parse(words[3]), int.Parse(words[4]));
             if (words.Length >= 2 && words[0] == "sign") return Sign(words[1], words.Length > 2);
             if (words.Length == 1 && words[0] == "devices") { Console.WriteLine("out: " + string.Join(" | ", Device.Names(false)) + "\nin: " + string.Join(" | ", Device.Names(true))); return 0; }
+            if (words.Length == 3 && words[0] == "read") return Read(words[1], words[2]);
+            if (words.Length == 5 && words[0] == "atis") return Broadcast(words[1], words[2], words[3], int.Parse(words[4]));
             if (words.Length == 3 && words[0] == "loop") return Loop(words[1], words[2]);
             Codec();
             Waiting();
             Mixing();
             Talking();
             Said();
+            Announcing();
             Signing();
             Keeping();
             Console.WriteLine(passed + " passed, " + failed + " failed");
@@ -185,6 +188,84 @@ namespace RadioBridge
             other.Mixer.Fill(frame);
             other.Mixer.Fill(frame);
             Check("it arrives", Loud(frame) > 0.2 && other.Mixer.Heard.Count == 1 && other.Mixer.Heard[0].Frequency == 118505 && other.Mixer.Heard[0].Tag == "abc");
+        }
+
+        // The ATIS with a tone instead of a voice.
+        static void Announcing()
+        {
+            var read = new List<string>();
+            var radio = new Radio(words => { lock (read) read.Add(words); var sound = new float[Format.Frame * 4]; for (int i = 0; i < 4; i++) Tone(700, i, 0.5).CopyTo(sound, i * Format.Frame); return words == "none" ? null : sound; });
+            var sent = new List<byte[]>();
+            var told = new List<string>();
+            radio.Send = (data, text) => { if (text) told.Add(Encoding.UTF8.GetString(data)); else lock (sent) sent.Add(data); };
+            Func<string, string, string> you = (name, more) => "{\"you\":{\"kind\":\"" + (name == "" ? "none" : "controller") + "\",\"name\":\"" + name + "\",\"rx\":[],\"tx\":[]},\"near\":[],\"atis\":[" + more + "]}";
+            const string Off = "{\"id\":\"EGLL\",\"freqs\":[\"128.080\"],\"on\":false}", On = "{\"id\":\"EGLL\",\"freqs\":[\"128.080\"],\"on\":true,\"who\":258,\"letter\":\"S\",\"heard\":";
+            Func<int, int> after = ms => { Thread.Sleep(ms); lock (sent) { int count = sent.Count; sent.Clear(); return count; } };
+            radio.HearText(you("EGLL_TWR", Off));
+            Check("it is off at first", radio.Atis.Count == 1 && !radio.Atis[0].On && told.Count == 0 && radio.Atis[0].Status.StartsWith("off"));
+            radio.Broadcast("EGLL", true);
+            Check("the server is asked: " + told[0], told[0] == "{\"do\":\"atis\",\"on\":[\"EGLL\"]}");
+            radio.HearText(you("EGLL_TWR", On + "false}"));
+            radio.HearText("{\"say\":258,\"id\":\"EGLL\",\"words\":\"information sierra\"}");
+            Check("nothing is sent while nobody listens", after(200) == 0 && read.Count == 1 && radio.Atis[0].Status.Contains("nobody"));
+            radio.HearText(you("EGLL_TWR", On + "true}"));
+            Thread.Sleep(300);
+            byte[] first;
+            lock (sent) first = sent.Count > 0 ? sent[0] : new byte[5];
+            int count_ = after(0);
+            Check("four sounds and then a pause: " + count_, count_ == 4 && first[0] == 3 && first[2] == 1 && first[3] == 1 && first[4] == 2);
+            radio.HearText("{\"say\":258,\"id\":\"EGLL\",\"words\":\"information tango\"}");
+            Check("new words begin at once", after(300) == 4 && read.Count == 2);
+            radio.HearText("{\"say\":258,\"id\":\"EGLL\",\"words\":\"information tango\"}");
+            Check("the same words are not read again", after(150) == 0 && read.Count == 2);
+            int before = told.Count;
+            radio.Begin();
+            radio.HearText(you("EGLL_TWR", Off));
+            Check("after a lost connection it is asked for again", told.Count == before + 1 && told[before].Contains("EGLL"));
+            radio.HearText(you("EGLL_TWR", "{\"id\":\"EGLL\",\"freqs\":[],\"on\":false,\"by\":\"EGLL_GND\"}"));
+            radio.HearText(you("EGLL_TWR", Off));
+            Check("somebody else has taken it over", told.Count == before + 1);
+            radio.Broadcast("EGLL", true);
+            before = told.Count;
+            radio.HearText(you("", ""));
+            radio.HearText(you("EGLL_TWR", Off));
+            Check("a new shift begins without it", told.Count == before);
+            radio.Announcer.Say(5, "none");
+            Thread.Sleep(100);
+            Check("no voice in Windows: " + radio.Announcer.Problem, radio.Announcer.Problem.Contains("English voice"));
+            foreach (var bad in new[] { "{\"say\":\"x\"}", "{\"you\":{},\"atis\":5}", "{\"you\":{},\"atis\":[5,{}]}" }) radio.HearText(bad);
+            radio.Announcer.Dispose();
+        }
+
+        // Reads words out with Windows' own voice, into a file.
+        static int Read(string words, string file)
+        {
+            var clock = Stopwatch.StartNew();
+            var sound = Voice.Read(words);
+            if (sound == null) { Console.WriteLine("no English voice"); return 1; }
+            Console.WriteLine("read in " + clock.ElapsedMilliseconds + " ms, " + (sound.Length / (double)Format.Rate).ToString("0.0") + " s long, loudest " + Loud(sound).ToString("0.00"));
+            using (var out_ = new BinaryWriter(File.Create(file)))
+            {
+                out_.Write(Encoding.ASCII.GetBytes("RIFF")); out_.Write(36 + sound.Length * 2); out_.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); out_.Write(16); out_.Write((short)1); out_.Write((short)1);
+                out_.Write(Format.Rate); out_.Write(Format.Rate * 2); out_.Write((short)2); out_.Write((short)16); out_.Write(Encoding.ASCII.GetBytes("data")); out_.Write(sound.Length * 2);
+                foreach (var x in sound) out_.Write((short)(Math.Max(-1, Math.Min(1, x)) * 32767));
+            }
+            return 0;
+        }
+
+        // A controller who broadcasts the ATIS of an airport for so many seconds.
+        static int Broadcast(string site, string key, string airport, int seconds)
+        {
+            var radio = new Radio();
+            using (var line = new Line(radio, site, key))
+            {
+                var clock = Stopwatch.StartNew();
+                while (clock.ElapsedMilliseconds < 8000 && radio.Atis.Count == 0) Thread.Sleep(20);
+                radio.Broadcast(airport, true);
+                Thread.Sleep(seconds * 1000);
+                foreach (var one in radio.Atis) Console.WriteLine(one.Airport + " " + string.Join(" ", one.Frequencies) + ": " + one.Status + radio.Announcer.Problem);
+                return 0;
+            }
         }
 
         static void Said()
