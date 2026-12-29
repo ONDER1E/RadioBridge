@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force $Out, $work | Out-Null
 # 618: Concentus would like its newer functions to be used, which this compiler does not know.
 $libraries = Get-ChildItem (Join-Path $PSScriptRoot 'lib\*.dll')
 $with = @('/nologo', '/warnaserror', '/nowarn:618', '/optimize', '/r:System.Web.Extensions.dll', '/r:System.Security.dll', "/r:$(Join-Path (Split-Path $csc) 'WPF\System.Speech.dll')") + ($libraries | ForEach-Object { "/r:$($_.FullName)"; "/resource:$($_.FullName),$($_.Name)" })
-$core = 'Start', 'Sound', 'Radio', 'Speech', 'Line', 'Devices' | ForEach-Object { Join-Path $PSScriptRoot "src\$_.cs" }
+$core = 'Start', 'Sound', 'Radio', 'Texts', 'Speech', 'Line', 'Devices' | ForEach-Object { Join-Path $PSScriptRoot "src\$_.cs" }
 if ($Test) {
     $exe = Join-Path $work 'radio-test.exe'
     & $csc $with /define:TEST "/out:$exe" $core (Join-Path $PSScriptRoot 'src\Test.cs')

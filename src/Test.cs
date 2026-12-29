@@ -43,17 +43,81 @@ namespace RadioBridge
             if (words.Length == 1 && words[0] == "devices") { Console.WriteLine("out: " + string.Join(" | ", Device.Names(false)) + "\nin: " + string.Join(" | ", Device.Names(true))); return 0; }
             if (words.Length == 3 && words[0] == "read") return Read(words[1], words[2]);
             if (words.Length == 5 && words[0] == "atis") return Broadcast(words[1], words[2], words[3], int.Parse(words[4]));
+            if (words.Length > 3 && words[0] == "write") return Written(words);
             if (words.Length == 3 && words[0] == "loop") return Loop(words[1], words[2]);
             Codec();
             Waiting();
             Mixing();
             Talking();
             Said();
+            Writing();
             Announcing();
             Signing();
             Keeping();
             Console.WriteLine(passed + " passed, " + failed + " failed");
             return failed == 0 ? 0 : 1;
+        }
+
+        static void Writing()
+        {
+            var sent = new List<string>();
+            var radio = new Radio(words => null) { };
+            radio.Send = (data, text) => { if (text) sent.Add(Encoding.UTF8.GetString(data)); };
+            var it = radio.Texts;
+            Func<string> last = () => { var all = it.Notes; return all.Count == 0 ? "" : all[all.Count - 1].Look + " " + all[all.Count - 1].Words; };
+            Check("what is written is kept is said first", last().Contains("our staff"));
+            Check("nobody to write as", it.Enter("hello") && sent.Count == 0 && last().StartsWith("Bad You are neither"));
+            radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW2\",\"rx\":[\"118.500\"],\"tx\":[\"118.500\"]},\"near\":[]}");
+            it.Enter("  hello \"you\" ");
+            Check("text for the radio: " + sent[0], sent[0] == "{\"do\":\"text\",\"words\":\"hello \\\"you\\\"\"}");
+            radio.HearText("{\"text\":{\"id\":1,\"from\":\"BAW2\",\"words\":\"hello\",\"freq\":\"118.500\",\"mine\":true,\"alone\":true}}");
+            Check("their own: " + last(), last() == "Own BAW2: hello   (nobody can read it here)" && it.Rings == 0);
+            radio.HearText("{\"text\":{\"id\":2,\"from\":\"EGLL_TWR\",\"words\":\"BAW2 go ahead\",\"freq\":\"118.500\",\"tag\":\"t1\",\"direct\":true}}");
+            Check("one for this player rings", last() == "Direct EGLL_TWR: BAW2 go ahead" && it.Rings == 1 && it.Rings == 0);
+            var who = it.Wrote;
+            Check("who has written", who.Count == 1 && who[0].Key == "EGLL_TWR" && who[0].Value == "t1" && it.Wrote.Count == 0);
+            radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW2\",\"rx\":[\"118.500\",\"121.500\"],\"tx\":[\"118.500\"]},\"near\":[]}");
+            radio.HearText("{\"text\":{\"id\":3,\"from\":\"EZY1\",\"words\":\"hi all\",\"freq\":\"121.500\",\"tag\":\"t2\"}}");
+            Check("with two frequencies it says which: " + last(), last() == "Radio 121.500  EZY1: hi all" && it.Rings == 0);
+            // Private.
+            radio.HearText("{\"text\":{\"id\":4,\"from\":\"EZY1\",\"words\":\"psst\",\"to\":\"BAW2\",\"tag\":\"t2\",\"direct\":true}}");
+            Check("a chat of its own", it.Now == "" && it.Chats.Count == 2 && it.Chats[1].Key == "EZY1" && it.Chats[1].Value && it.Rings == 1 && !last().Contains("psst"));
+            it.Show("EZY1");
+            Check("read", !it.Chats[1].Value && last() == "Direct EZY1: psst");
+            sent.Clear();
+            it.Enter("yes?");
+            Check("answers go to them", sent[0] == "{\"do\":\"text\",\"words\":\"yes?\",\"to\":\"EZY1\"}");
+            radio.HearText("{\"told\":\"EZY1 cannot be written to.\",\"bad\":true}");
+            Check("why it did not go", last() == "Bad EZY1 cannot be written to.");
+            it.Enter(".close");
+            Check("closed", it.Now == "" && it.Chats.Count == 1);
+            it.Enter(".chat ezy1");
+            it.Enter(".chat dlh9");
+            Check("opened by hand", it.Now == "DLH9" && it.Chats.Count == 3);
+            it.Show("");
+            // Commands.
+            sent.Clear();
+            foreach (var one in new[] { ".msg dlh9  hello there", ".atis egll_twr", ".metar egll", ".wx EGLL", ".com1 118,505", ".com2 121.5", ".com 2", ".wallop he shouts" }) Check(one, it.Enter(one));
+            Check("commands: " + string.Join(" ", sent), string.Join("", sent) == "{\"do\":\"text\",\"words\":\"hello there\",\"to\":\"DLH9\"}{\"do\":\"find\",\"what\":\"atis\",\"id\":\"EGLL\"}{\"do\":\"find\",\"what\":\"metar\",\"id\":\"EGLL\"}{\"do\":\"find\",\"what\":\"metar\",\"id\":\"EGLL\"}"
+                + "{\"do\":\"tune\",\"freq\":\"118.505\",\"radio\":1}{\"do\":\"tune\",\"freq\":\"121.500\",\"radio\":2}{\"do\":\"tune\",\"radio\":2}{\"do\":\"call\",\"words\":\"he shouts\"}");
+            sent.Clear();
+            foreach (var one in new[] { ".msg dlh9", ".chat", ".atis", ".com1 99", ".com 3", ".wallop", ".nothing", ".ignore NOBODY", new string('x', 201) }) Check("wrong: " + one, !it.Enter(one) && last().StartsWith("Bad"));
+            Check("nothing wrong is sent", sent.Count == 0);
+            // Muting counts for both: what is said and what is written.
+            Check("ignored", it.Enter(".ignore ezy1") && radio.Mixer.IsMuted("t2"));
+            int before = it.Version;
+            radio.HearText("{\"text\":{\"id\":5,\"from\":\"EZY1\",\"words\":\"psst\",\"to\":\"BAW2\",\"tag\":\"t2\",\"direct\":true}}");
+            Check("nothing comes from them", it.Version == before && it.Rings == 0);
+            Check("and again", it.Enter(".unignore EZY1") && !radio.Mixer.IsMuted("t2"));
+            string copied = "";
+            it.Copy = words => copied = words;
+            it.Enter(".copy");
+            Check("copied", copied.Contains("EGLL_TWR: BAW2 go ahead"));
+            it.Enter(".clear");
+            Check("cleared", it.Notes.Count == 0);
+            for (int i = 0; i < 30; i++) radio.HearText("{\"text\":{\"id\":" + i + ",\"from\":\"A" + i + "\",\"words\":\"x\",\"to\":\"BAW2\",\"tag\":\"t\"}}");
+            for (int i = 0; i < 500; i++) radio.HearText("{\"text\":{\"id\":1,\"from\":\"A\",\"words\":\"x\",\"freq\":\"118.500\",\"tag\":\"t\"}}");
+            Check("not endless: " + it.Chats.Count + " " + it.Notes.Count, it.Chats.Count <= 11 && it.Notes.Count == 400 && it.Now == "");
         }
 
         static void Codec()
@@ -352,6 +416,26 @@ namespace RadioBridge
             {
                 if (heard.Count < 48000) { Console.WriteLine("recorded only " + heard.Count); return 1; }
                 Console.WriteLine("recorded " + heard.Count / Format.Frame + " frames, tone " + Strength(heard.GetRange(heard.Count - 38400, 9600), Hertz).ToString("0.0000") + " of " + Size);
+            }
+            return 0;
+        }
+
+        // Writes lines, one a second, and says what is in the window in the end: write SITE KEY LINE LINE ...
+        static int Written(string[] words)
+        {
+            var radio = new Radio(text => null);
+            using (var line = new Line(radio, words[1], words[2]))
+            {
+                var clock = Stopwatch.StartNew();
+                while (clock.ElapsedMilliseconds < 8000 && radio.You.Kind == "none" && radio.End == "") Thread.Sleep(20);
+                Thread.Sleep(1000);
+                for (int i = 3; i < words.Length; i++) { radio.Texts.Enter(words[i]); Thread.Sleep(1000); }
+                Thread.Sleep(1000);
+                foreach (var chat in radio.Texts.Chats)
+                {
+                    radio.Texts.Show(chat.Key);
+                    foreach (var one in radio.Texts.Notes) Console.WriteLine((chat.Key == "" ? "Radio" : chat.Key) + " | " + one.Look + " | " + one.Words);
+                }
             }
             return 0;
         }

@@ -1,4 +1,4 @@
-// The window: who you are on the radio, who is talking, the frequencies, and the settings.
+// The window: who you are on the radio, who is talking, the frequencies, the settings, and on the right what is written.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -6,11 +6,12 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("RadioBridge")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace RadioBridge
 {
@@ -18,13 +19,15 @@ namespace RadioBridge
     {
         static readonly Color Back = Color.FromArgb(24, 27, 32), Card = Color.FromArgb(36, 41, 48), Words = Color.FromArgb(232, 236, 240), Soft = Color.FromArgb(150, 160, 172);
         static readonly Color Air = Color.FromArgb(178, 46, 42), Hear = Color.FromArgb(33, 118, 74), Blue = Color.FromArgb(47, 125, 225);
-        const int MostHeard = 30, Tall = 722;
+        static readonly Font Bold = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        const int MostHeard = 30, Tall = 722, Wide = 438, Written = 440;
 
         readonly bool look; // only shows itself, for pictures: no devices and no server
         readonly Settings settings;
         readonly Radio radio = new Radio();
         readonly ConcurrentQueue<float[]> echo = new ConcurrentQueue<float[]>();
         readonly RadioSound own = new RadioSound();
+        readonly ConcurrentQueue<float[]> tones = new ConcurrentQueue<float[]>(); // that a message has come
         Line line;
         SignIn signing;
         Device microphone, headphones;
@@ -50,6 +53,14 @@ namespace RadioBridge
         readonly TrackBar gainBar = Bar(0, 40), volumeBar = Bar(0, 20);
         readonly CheckBox effect = Tick("Radio sound"), self = Tick("Hear yourself, to try your microphone");
         readonly Button sign = Press("Sign in");
+        // What is written
+        readonly FlowLayoutPanel tabs = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, WrapContents = true };
+        readonly RichTextBox pages = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Card, DetectUrls = false, TabStop = false };
+        readonly TextBox line_ = new TextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Card, ForeColor = Words, MaxLength = 240 };
+        readonly Button message = Press("Message");
+        readonly CheckBox ring = Tick("Sound for messages to you"), top = Tick("Stay on top of the game");
+        readonly List<string> typed = new List<string>(); // for the arrow keys
+        int typedAt, drawn;
         readonly Dictionary<string, string> chosen = new Dictionary<string, string>(); // frequency -> "h" hear, "ht" hear and talk
         string shown = "", station = "";
         bool filling;
@@ -67,7 +78,7 @@ namespace RadioBridge
             Font = new Font("Segoe UI", 9.5f);
             BackColor = Back;
             ForeColor = Words;
-            ClientSize = new Size(470, Tall);
+            ClientSize = new Size(32 + Wide + Written, Tall);
             Padding = new Padding(16, 12, 16, 12);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -76,6 +87,8 @@ namespace RadioBridge
             talkKey = settings["talk"] == "" ? "key 163" : settings["talk"]; // the right Ctrl key
             key.Text = TalkKey.Words(talkKey);
             effect.Checked = settings["effect"] != "off";
+            ring.Checked = settings["ring"] != "off";
+            top.Checked = TopMost = !look && settings["top"] == "on";
             volumeBar.Value = Math.Max(0, Math.Min(20, (int)settings.Number("volume", 12)));
             gainBar.Value = Math.Max(0, Math.Min(40, (int)settings.Number("gain", 10)));
             foreach (var one in settings["muted"].Split(',')) if (one != "") radio.Mixer.Mute(one, true);
@@ -115,6 +128,7 @@ namespace RadioBridge
             adding.Controls.Add(add);
             var muting = new FlowLayoutPanel { Height = 36, Dock = DockStyle.Top, Padding = new Padding(0, 4, 0, 0) };
             muting.Controls.Add(mute);
+            muting.Controls.Add(message);
 
             var table = new TableLayoutPanel { Dock = DockStyle.Top, Height = 176, ColumnCount = 2, RowCount = 6, Padding = new Padding(0, 6, 0, 0) };
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
@@ -134,9 +148,23 @@ namespace RadioBridge
             sign.Dock = DockStyle.Bottom;
             sign.Height = 36;
             sign.BackColor = Blue;
-            var title = new Label { Text = "Heard lately. Choose somebody to mute them", ForeColor = Soft, Height = 24, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft };
+            var title = new Label { Text = "Heard lately. Choose somebody to mute them or to write to them", ForeColor = Soft, Height = 24, Dock = DockStyle.Top, TextAlign = ContentAlignment.BottomLeft };
             // What is docked last is on top.
-            foreach (var one in new Control[] { sign, ticks, table, muting, heard, title, atis, atisTitle, adding, grid, air, state, who }) Controls.Add(one);
+            var left = new Panel { Dock = DockStyle.Left, Width = Wide };
+            foreach (var one in new Control[] { sign, ticks, table, muting, heard, title, atis, atisTitle, adding, grid, air, state, who }) left.Controls.Add(one);
+
+            var right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(18, 0, 0, 0) };
+            var paper = new Panel { Dock = DockStyle.Fill, BackColor = Card, Padding = new Padding(8, 6, 2, 6) };
+            pages.Font = new Font("Segoe UI", 9.5f);
+            paper.Controls.Add(pages);
+            var writing = new Panel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(0, 8, 0, 0) };
+            writing.Controls.Add(line_);
+            var wishes = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 30, Padding = new Padding(0, 4, 0, 0) };
+            wishes.Controls.Add(ring);
+            wishes.Controls.Add(top);
+            foreach (var one in new Control[] { paper, writing, wishes, tabs }) right.Controls.Add(one);
+            Controls.Add(right);
+            Controls.Add(left);
         }
 
         void Listen()
@@ -161,6 +189,37 @@ namespace RadioBridge
                 Heard_();
             };
             heard.SelectedIndexChanged += delegate { Heard_(); };
+            // Writing
+            radio.Texts.Copy = words => { try { if (words != "") Clipboard.SetText(words); } catch (ExternalException) { } }; // another program has the clipboard
+            message.Click += delegate { var one = heard.SelectedItem as Met; if (one != null) Write(one.Name); };
+            heard.DoubleClick += delegate { var one = heard.SelectedItem as Met; if (one != null) Write(one.Name); };
+            ring.CheckedChanged += delegate { settings["ring"] = ring.Checked ? "" : "off"; };
+            top.CheckedChanged += delegate { settings["top"] = top.Checked ? "on" : ""; TopMost = top.Checked; };
+            line_.KeyDown += (sender, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    var words = line_.Text;
+                    if (words.Trim() != "" && (typed.Count == 0 || typed[typed.Count - 1] != words)) typed.Add(words);
+                    typedAt = typed.Count;
+                    if (radio.Texts.Enter(words)) line_.Text = "";
+                }
+                else if (e.KeyCode == Keys.Up && typedAt > 0) Again(typedAt - 1);
+                else if (e.KeyCode == Keys.Down && typedAt < typed.Count) Again(typedAt + 1);
+                else return;
+                e.SuppressKeyPress = true;
+            };
+            // On a frequency of the list: the right button writes to who is there, and two clicks ask for the ATIS.
+            grid.CellMouseClick += (sender, e) =>
+            {
+                var name = e.RowIndex >= 0 ? Convert.ToString(grid.Rows[e.RowIndex].Cells[1].Value) : "";
+                if (e.Button == MouseButtons.Right && name.IndexOf('_') > 0 && name != radio.You.Name) Write(name);
+            };
+            grid.CellDoubleClick += (sender, e) =>
+            {
+                var name = e.RowIndex >= 0 && e.ColumnIndex < 2 ? Convert.ToString(grid.Rows[e.RowIndex].Cells[1].Value) : "";
+                if (name.Length > 4 && (name[4] == '_' || name[4] == ' ') && !name.EndsWith("_CTR")) radio.Texts.Enter(".atis " + name);
+            };
             add.Click += delegate
             {
                 int khz = Radio.Khz(more.Text.Trim().Replace(',', '.'));
@@ -201,6 +260,82 @@ namespace RadioBridge
                 chosen[frequency] = talk ? "ht" : hear ? "h" : "";
                 Choose();
             };
+        }
+
+        void Write(string name) { radio.Texts.Show(name); line_.Focus(); }
+
+        // An earlier line, to change it or send it again.
+        void Again(int at) { typedAt = at; line_.Text = at < typed.Count ? typed[at] : ""; line_.SelectionStart = line_.Text.Length; }
+
+        [StructLayout(LayoutKind.Sequential)] struct Flash { public int Size; public IntPtr Window; public int Flags, Count, Timeout; }
+        [DllImport("user32.dll")] static extern bool FlashWindowEx(ref Flash how);
+        [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr where, int how);
+
+        // A message for this player has come: two short tones on the headphones, and the button in the taskbar blinks until they look.
+        void Ring()
+        {
+            if (ring.Checked)
+                for (int i = 0; i < 14; i++)
+                {
+                    var frame = new float[Format.Frame];
+                    if (i != 6) for (int k = 0; k < frame.Length; k++) frame[k] = (float)(0.16 * Math.Sin(2 * Math.PI * (i < 6 ? 780 : 1040) * (i * Format.Frame + k) / Format.Rate) * (i == 5 || i == 13 ? 1 - (double)k / frame.Length : i == 0 || i == 7 ? (double)k / frame.Length : 1));
+                    tones.Enqueue(frame);
+                }
+            if (look || Form.ActiveForm == this) return;
+            var how = new Flash { Window = Handle, Flags = 14, Count = 4 }; // only the taskbar, until the window comes to the front
+            how.Size = Marshal.SizeOf(how);
+            FlashWindowEx(ref how);
+        }
+
+        static Color ColorOf(Look look) { return look == Look.Direct ? Color.FromArgb(122, 200, 255) : look == Look.Info ? Color.FromArgb(120, 200, 140) : look == Look.Bad ? Color.FromArgb(240, 120, 110) : look == Look.Own ? Soft : Words; }
+
+        void Messages()
+        {
+            var texts = radio.Texts;
+            foreach (var one in texts.Wrote) Meet(one.Key, one.Value);
+            if (texts.Rings > 0 && tones.IsEmpty) Ring();
+            var now = string.Join(",", radio.Mixer.Muted);
+            if (settings["muted"] != now) { settings["muted"] = now; Heard_(); }
+            int version = texts.Version;
+            if (version == drawn) return;
+            drawn = version;
+            // The chats
+            tabs.SuspendLayout();
+            foreach (Control old in new System.Collections.ArrayList(tabs.Controls)) { tabs.Controls.Remove(old); old.Dispose(); }
+            foreach (var one in texts.Chats)
+            {
+                var name = one.Key;
+                var tab = Press(name == "" ? "Radio" : name);
+                tab.Margin = new Padding(0, 0, 6, 4);
+                tab.TabStop = false;
+                tab.BackColor = name == texts.Now ? Blue : Card;
+                tab.ForeColor = one.Value ? ColorOf(Look.Direct) : Words;
+                tab.Font = one.Value ? Bold : Font;
+                tab.Click += delegate { Write(name); };
+                tabs.Controls.Add(tab);
+            }
+            if (texts.Now != "")
+            {
+                var close = Press("Close");
+                close.Margin = new Padding(0, 0, 0, 4);
+                close.ForeColor = Soft;
+                close.TabStop = false;
+                close.Click += delegate { texts.Close(); line_.Focus(); };
+                tabs.Controls.Add(close);
+            }
+            tabs.ResumeLayout();
+            tabs.Height = Math.Max(36, tabs.GetPreferredSize(new Size(tabs.Width, 0)).Height);
+            // The messages
+            pages.Clear();
+            foreach (var one in texts.Notes)
+            {
+                pages.SelectionColor = Soft;
+                pages.AppendText((pages.TextLength > 0 ? "\n" : "") + one.At + "  ");
+                pages.SelectionColor = ColorOf(one.Look);
+                pages.AppendText(one.Words);
+            }
+            pages.SelectionStart = pages.TextLength;
+            pages.ScrollToCaret();
         }
 
         // Tells the server which frequencies a controller wants besides the own one.
@@ -325,7 +460,8 @@ namespace RadioBridge
             headphones = Device.Count(false) == 0 ? null : new Device(false, speakers.SelectedIndex > 0 ? speakers.Text : "", frame =>
             {
                 radio.Mixer.Fill(frame);
-                float[] back;
+                float[] back, tone;
+                if (tones.TryDequeue(out tone)) for (int i = 0; i < frame.Length; i++) frame[i] = Math.Max(-1, Math.Min(1, frame[i] + tone[i]));
                 if (echoing && echo.TryDequeue(out back)) for (int i = 0; i < frame.Length; i++) frame[i] = Math.Max(-1, Math.Min(1, frame[i] + (float)(back[i] * radio.Mixer.Volume)));
             });
         }
@@ -357,9 +493,21 @@ namespace RadioBridge
             }
             heard.Invalidate();
             var chosen_ = heard.SelectedItem as Met;
-            mute.Visible = chosen_ != null;
+            mute.Visible = message.Visible = chosen_ != null;
+            message.Text = chosen_ == null || chosen_.Name.EndsWith(" ATIS") ? "" : "Write to " + chosen_.Name;
+            if (message.Text == "") message.Visible = false;
             mute.Text = chosen_ == null ? "" : (chosen_.Muted ? "Hear " : "Mute ") + chosen_.Name + (chosen_.Muted ? " again" : "");
             filling = false;
+        }
+
+        // Somebody was heard, or has written.
+        void Meet(string name, string tag)
+        {
+            if (name == "" || (met.Count > 0 && met[0].Tag == tag && met[0].Name == name)) return;
+            met.RemoveAll(old => old.Tag == tag);
+            met.Insert(0, new Met { Name = name, Tag = tag, At = DateTime.Now.ToString("HH:mm") });
+            if (met.Count > MostHeard) met.RemoveAt(met.Count - 1);
+            Heard_();
         }
 
         void Step()
@@ -396,14 +544,7 @@ namespace RadioBridge
             Set(sign, signing != null ? "Open the page again" : line == null && !look ? "Sign in" : line != null && line.KeyIsOld ? "Sign in again" : radio.End != "" ? "Connect again" : "Sign out " + settings["name"]);
 
             var now = radio.Mixer.Heard;
-            foreach (var one in now)
-            {
-                if (one.Name == "" || (met.Count > 0 && met[0].Tag == one.Tag && met[0].Name == one.Name)) continue;
-                met.RemoveAll(old => old.Tag == one.Tag);
-                met.Insert(0, new Met { Name = one.Name, Tag = one.Tag, At = DateTime.Now.ToString("HH:mm") });
-                if (met.Count > MostHeard) met.RemoveAt(met.Count - 1);
-                Heard_();
-            }
+            foreach (var one in now) Meet(one.Name, one.Tag);
             var names = new List<string>();
             foreach (var one in now) names.Add(one.Name + "  " + Radio.Mhz(one.Frequency));
             bool can = you.Tx.Length > 0 && !ended;
@@ -416,6 +557,7 @@ namespace RadioBridge
             level.Value = Math.Max(0, Math.Min(100, (int)(radio.Level * 100)));
             Frequencies(you);
             Reports(you);
+            Messages();
         }
 
         static bool Good(Device one) { return one != null && one.Works && !one.Gone; }
@@ -503,7 +645,8 @@ namespace RadioBridge
                 for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(20); }
                 using (var picture = new Bitmap(window.Width, window.Height))
                 {
-                    window.DrawToBitmap(picture, new Rectangle(Point.Empty, window.Size));
+                    // The messages do not draw themselves into a picture, so Windows gives the window as it would show it.
+                    using (var paper = Graphics.FromImage(picture)) { var where = paper.GetHdc(); PrintWindow(window.Handle, where, 2); paper.ReleaseHdc(where); }
                     picture.Save(file);
                 }
             }
@@ -523,6 +666,22 @@ namespace RadioBridge
                 met.Insert(0, new Met { Name = name, Tag = name, At = DateTime.Now.ToString("HH:mm") });
             }
             Heard_();
+            heard.SelectedIndex = 0;
+            foreach (var one in pilot ? new[]
+                {
+                    "\"from\":\"EZY41TK\",\"words\":\"Tower, EZY41TK, holding point N3, ready\",\"freq\":\"118.505\"",
+                    "\"from\":\"EGLL_TWR\",\"words\":\"EZY41TK, line up and wait 27R\",\"freq\":\"118.505\"",
+                    "\"from\":\"BAW9N\",\"words\":\"Tower, BAW9N, 8 miles, ILS 27L\",\"freq\":\"118.505\",\"mine\":true",
+                    "\"from\":\"EGLL_TWR\",\"words\":\"BAW9N, cleared to land 27L, wind 250 at 8\",\"freq\":\"118.505\",\"direct\":true",
+                    "\"from\":\"DLH9CK\",\"words\":\"Are you going to Frankfurt later?\",\"to\":\"BAW9N\",\"direct\":true",
+                } : new[]
+                {
+                    "\"from\":\"DLH9CK\",\"words\":\"Heathrow Tower, DLH9CK, no voice, 12 miles, ILS 27L\",\"freq\":\"118.505\",\"direct\":true",
+                    "\"from\":\"EGLL_TWR\",\"words\":\"DLH9CK, continue approach, number two\",\"freq\":\"118.505\",\"mine\":true",
+                    "\"from\":\"EZY41TK\",\"words\":\"Ground, EZY41TK, request taxi\",\"freq\":\"121.905\"",
+                }) radio.HearText("{\"text\":{" + one + ",\"tag\":\"DLH9CK\"}}");
+            if (pilot) { radio.HearText("{\"told\":\"EGLL 291850Z 25008KT 9999 FEW015 07/05 Q1018\"}"); }
+            foreach (var one in radio.Texts.Wrote) { }
             int last = "BAW123".Length * 7 + 'B';
             for (int i = 0; i < 8; i++) radio.Mixer.Put(last, 118505, 240, coder.Encode(new float[Format.Frame]));
             radio.Mixer.Fill(new float[Format.Frame]);

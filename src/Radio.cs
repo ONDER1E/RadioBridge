@@ -32,6 +32,7 @@ namespace RadioBridge
         readonly HashSet<string> wanted = new HashSet<string>(); // airports whose ATIS the player has switched on
         string post = ""; // the position they did it at
         public readonly Announcer Announcer;
+        public readonly Texts Texts;
         volatile string end = "";
         volatile bool stuck, talking;
         ushort number;
@@ -42,6 +43,7 @@ namespace RadioBridge
         public Radio(Func<string, float[]> read)
         {
             Announcer = new Announcer(data => Send(data, false), read);
+            Texts = new Texts(words => Send(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(words)), true), Mixer, () => you);
             // Windows makes ready what it has not used before, which takes most of a second. Now, and not during somebody's first words.
             new System.Threading.Thread(() =>
             {
@@ -137,6 +139,8 @@ namespace RadioBridge
                 int who;
                 if (int.TryParse(Text(said, "who"), out who)) Mixer.Meet(who, Text(said, "name"), Text(said, "tag"));
             }
+            else if (said.TryGetValue("text", out inside) && inside is Dictionary<string, object>) Texts.Hear((Dictionary<string, object>)inside);
+            else if (said.ContainsKey("told")) Texts.Told(Text(said, "told"), Yes(said, "bad"));
             else if (said.ContainsKey("stuck")) stuck = true;
             else if (said.ContainsKey("end"))
             {
@@ -144,7 +148,7 @@ namespace RadioBridge
                 double until;
                 EndWords = why == "members" ? "Voice is for members of our Discord server. Link your Discord account on the website, then start this again."
                     : why == "elsewhere" ? "You have started RadioBridge somewhere else. Only the newest one counts."
-                    : why == "blocked" ? "Our staff have stopped you from talking" + (double.TryParse(Text(said, "until"), NumberStyles.Float, CultureInfo.InvariantCulture, out until) && until > 0 ? " until " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(until).ToLocalTime().ToString("g") : "") + ". Why: " + Text(said, "reason")
+                    : why == "blocked" ? "Our staff have stopped you from talking and writing" + (double.TryParse(Text(said, "until"), NumberStyles.Float, CultureInfo.InvariantCulture, out until) && until > 0 ? " until " + new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(until).ToLocalTime().ToString("g") : "") + ". Why: " + Text(said, "reason")
                     : "The server has ended the connection.";
                 end = why;
             }

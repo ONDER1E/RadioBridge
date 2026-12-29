@@ -175,6 +175,8 @@ namespace RadioBridge
         }
         public void SetDeaf(IEnumerable<int> frequencies) { var now = new HashSet<int>(frequencies); lock (gate) deaf = now; }
         public bool IsMuted(string tag) { lock (gate) return muted.Contains(tag); }
+        // The tag of somebody who has talked, or null.
+        public string TagOf(string name) { lock (gate) { foreach (var it in speakers.Values) if (string.Equals(it.Name, name, StringComparison.OrdinalIgnoreCase)) return it.Tag; } return null; }
         public void Mute(string tag, bool on) { lock (gate) { if (on) muted.Add(tag); else muted.Remove(tag); } }
         public string[] Muted { get { lock (gate) { var all = new string[muted.Count]; muted.CopyTo(all); return all; } } }
 
