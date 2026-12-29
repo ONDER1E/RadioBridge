@@ -15,6 +15,7 @@ namespace RadioBridge
     {
         public string Kind = "none", Name = "", Says = "";
         public string[] Rx = new string[0], Tx = new string[0];
+        public Dictionary<int, double> Loud = new Dictionary<int, double>(); // how far an aircraft's radios are turned up, by frequency in kHz
         public bool IsController { get { return Kind == "controller"; } }
     }
 
@@ -79,6 +80,16 @@ namespace RadioBridge
             return list.ToArray();
         }
 
+        static Dictionary<int, double> Volumes(Dictionary<string, object> about)
+        {
+            object found;
+            var all = new Dictionary<int, double>();
+            var said = about.TryGetValue("loud", out found) ? found as Dictionary<string, object> : null;
+            double share;
+            if (said != null) foreach (var one in said) if (double.TryParse(Convert.ToString(one.Value, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out share)) all[Khz(one.Key)] = Math.Max(0, Math.Min(1, share));
+            return all;
+        }
+
         // A new connection: nothing from the last one counts any more.
         public void Begin()
         {
@@ -89,6 +100,7 @@ namespace RadioBridge
             atis = new List<Atis>();
             Announcer.Set(atis);
             Mixer.Forget();
+            Mixer.SetTurned(you.Loud);
             Changed();
         }
 
@@ -102,7 +114,8 @@ namespace RadioBridge
             if (said.TryGetValue("you", out inside) && inside is Dictionary<string, object>)
             {
                 var about = (Dictionary<string, object>)inside;
-                you = new You { Kind = Text(about, "kind"), Name = Text(about, "name"), Says = Text(about, "says"), Rx = List(about, "rx"), Tx = List(about, "tx") };
+                you = new You { Kind = Text(about, "kind"), Name = Text(about, "name"), Says = Text(about, "says"), Rx = List(about, "rx"), Tx = List(about, "tx"), Loud = Volumes(about) };
+                Mixer.SetTurned(you.Loud);
                 var found = new List<Near>();
                 object list;
                 if (said.TryGetValue("near", out list) && list is object[])

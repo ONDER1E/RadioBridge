@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("RadioBridge")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace RadioBridge
 {
@@ -193,7 +193,7 @@ namespace RadioBridge
                 bool hear = (bool)row.Cells[2].Value, talk = (bool)row.Cells[3].Value;
                 if (!radio.You.IsController)
                 {
-                    // An aircraft's radio has one frequency: ticking another one changes to it.
+                    // The radio that the pilot talks on changes to what is ticked. If the other one has that already, they talk on that one from now.
                     if (hear || talk) radio.Tune(frequency);
                     shown = "";
                     return;
@@ -392,7 +392,7 @@ namespace RadioBridge
                 : ended ? line.State
                 : line != null && !line.Connected ? line.State
                 : you.Kind == "none" ? "You are neither flying nor controlling. In the game, go to the mode sim and play."
-                : you.IsController ? you.Says + ", " + string.Join("  ", you.Tx) : "Your aircraft's radio has " + string.Join("  ", you.Rx) + ".\nTick another frequency to change it, or type in the game: freq 118.505");
+                : you.IsController ? you.Says + ", " + string.Join("  ", you.Tx) : Aircraft(you));
             Set(sign, signing != null ? "Open the page again" : line == null && !look ? "Sign in" : line != null && line.KeyIsOld ? "Sign in again" : radio.End != "" ? "Connect again" : "Sign out " + settings["name"]);
 
             var now = radio.Mixer.Heard;
@@ -455,6 +455,15 @@ namespace RadioBridge
             }
             filling = false;
         }
+        // What the radios of an aircraft have: one that is talked on, and maybe others that are only heard.
+        static string Aircraft(You you)
+        {
+            var others = new List<string>(you.Rx);
+            if (you.Tx.Length > 0) others.Remove(you.Tx[0]);
+            string talk = you.Tx.Length > 0 ? (Array.IndexOf(you.Rx, you.Tx[0]) >= 0 ? "You talk on " + you.Tx[0] : "You talk on " + you.Tx[0] + ", but it is turned down") : "No radio is chosen to talk on";
+            return talk + (others.Count > 0 ? ", and also hear " + string.Join("  ", others) : "") + ".\nTick another frequency to change it, or type in the game: freq 118.505";
+        }
+
         int atisRows = -1;
 
         void Frequencies(You you)
@@ -504,7 +513,7 @@ namespace RadioBridge
         void Pretend(bool pilot)
         {
             settings["name"] = "Player";
-            if (pilot) radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW9N\",\"rx\":[\"118.505\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"]]}");
+            if (pilot) radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW9N\",\"rx\":[\"118.505\",\"121.500\"],\"tx\":[\"118.505\"],\"loud\":{\"118.505\":1,\"121.500\":0.4}},\"near\":[[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"]]}");
             else radio.HearText("{\"you\":{\"kind\":\"controller\",\"name\":\"EGLL_TWR\",\"says\":\"Heathrow Tower\",\"rx\":[\"118.505\",\"121.905\"],\"tx\":[\"118.505\"]},\"near\":[[\"121.980\",\"EGLL_DEL\"],[\"121.905\",\"EGLL_GND\"],[\"118.505\",\"EGLL_TWR\"],[\"119.730\",\"EGLL_APP\"]],\"atis\":[{\"id\":\"EGLL\",\"freqs\":[\"128.080\",\"121.935\"],\"on\":true,\"who\":9,\"letter\":\"S\",\"heard\":true}]}");
             var coder = new Coder();
             foreach (var name in new[] { "EZY41TK", "DLH9CK", "BAW123" })

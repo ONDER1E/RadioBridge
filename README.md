@@ -15,7 +15,7 @@ Roblox itself has no radio. RadioBridge runs beside the game, or beside the cont
 
 | | How it works |
 |---|---|
-| Pilots | You are on the frequency of your aircraft's radio. Change it in either place: tick another frequency here, or type `freq 118.505` in the game. The other one follows |
+| Pilots | You are on the frequencies of your aircraft's two radios, and talk on one. Change them in either place: tick another frequency here, or type `freq 118.505`, `com2 121.500` or `talk 2` in the game. The other one follows |
 | Controllers | You are on the frequency of your position. Tick others to hear them, or to talk on several of your airport at once |
 | ATIS | A controller can broadcast the ATIS of their airport: tick it in the window. RadioBridge reads the server's text out with a voice of Windows, sends it round and round on the airport's ATIS frequency, and takes the new text whenever it changes. It is off until you tick it, and only one controller at a time does it for an airport |
 | How far | It goes by height, as in reality. An aircraft on the ground is heard for a few miles, two high ones for hundreds. Far away it gets noisy |

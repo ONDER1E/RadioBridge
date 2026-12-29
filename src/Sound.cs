@@ -136,6 +136,7 @@ namespace RadioBridge
         readonly object gate = new object();
         readonly Dictionary<int, Speaker> speakers = new Dictionary<int, Speaker>();
         readonly Dictionary<int, double> volumes = new Dictionary<int, double>(); // of a frequency in kHz
+        Dictionary<int, double> turned = new Dictionary<int, double>(); // the same, by the knobs in the aircraft
         readonly HashSet<string> muted = new HashSet<string>(); // tags
         readonly float[] one = new float[Format.Frame];
         HashSet<int> deaf = new HashSet<int>(); // frequencies that are being talked on: a radio cannot do both
@@ -165,6 +166,13 @@ namespace RadioBridge
         }
 
         public void SetVolume(int frequency, double volume) { lock (gate) volumes[frequency] = volume; }
+        public void SetTurned(Dictionary<int, double> now) { lock (gate) turned = now; }
+        // How loud a frequency is: by the player's own choice here and by the aircraft's knob.
+        double LoudOf(int frequency)
+        {
+            double own, knob;
+            return (volumes.TryGetValue(frequency, out own) ? own : 1) * (turned.TryGetValue(frequency, out knob) ? knob : 1);
+        }
         public void SetDeaf(IEnumerable<int> frequencies) { var now = new HashSet<int>(frequencies); lock (gate) deaf = now; }
         public bool IsMuted(string tag) { lock (gate) return muted.Contains(tag); }
         public void Mute(string tag, bool on) { lock (gate) { if (on) muted.Add(tag); else muted.Remove(tag); } }
@@ -185,8 +193,7 @@ namespace RadioBridge
                 {
                     bool sound = it.Next(one, Effect); // also if nobody hears it, so that it goes on in time
                     if (!sound || muted.Contains(it.Tag) || deaf.Contains(it.Frequency)) continue;
-                    double volume;
-                    if (!volumes.TryGetValue(it.Frequency, out volume)) volume = 1;
+                    double volume = LoudOf(it.Frequency);
                     for (int i = 0; i < frame.Length; i++) frame[i] += (float)(one[i] * volume);
                     if (!it.Talking) continue;
                     int count;
@@ -197,8 +204,7 @@ namespace RadioBridge
                 {
                     if (it.Value < 2) continue;
                     // Two at once: neither can be understood, as in a real one.
-                    double volume;
-                    if (!volumes.TryGetValue(it.Key, out volume)) volume = 1;
+                    double volume = LoudOf(it.Key);
                     for (int i = 0; i < frame.Length; i++)
                     {
                         squeal += 2 * Math.PI * 1150 / Format.Rate;

@@ -150,6 +150,12 @@ namespace RadioBridge
             say(1, 118500, 600);
             double soft = Strength(hear(), 600);
             Check("each frequency has its volume", soft > 0.04 && soft < 0.15);
+            quiet();
+            mixer.SetVolume(118500, 1);
+            mixer.SetTurned(new Dictionary<int, double> { { 118500, 0.25 } });
+            say(1, 118500, 600);
+            double knob = Strength(hear(), 600);
+            Check("and the aircraft's knob turns it down too", Math.Abs(knob - soft) < 0.03);
         }
 
         static void Talking()
@@ -169,6 +175,8 @@ namespace RadioBridge
             radio.Send = (data, text) => { if (text) asked = Encoding.UTF8.GetString(data); };
             radio.Tune("119.730");
             Check("a pilot turns the radio: " + asked, asked == "{\"do\":\"tune\",\"freq\":\"119.730\"}");
+            radio.HearText("{\"you\":{\"kind\":\"pilot\",\"name\":\"BAW1\",\"rx\":[\"118.505\",\"121.500\"],\"tx\":[\"121.500\"],\"loud\":{\"118.505\":1,\"121.500\":0.4,\"x\":\"y\"}},\"near\":[]}");
+            Check("two radios, each as loud as it is turned up", radio.You.Loud[118505] == 1 && radio.You.Loud[121500] == 0.4 && radio.You.Rx.Length == 2);
             // As the server passes it on, to somebody else.
             var other = new Radio();
             other.Mixer.Effect = false;
